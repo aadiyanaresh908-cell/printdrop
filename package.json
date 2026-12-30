@@ -1,0 +1,24 @@
+{
+  "name": "printdrop",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@printdrop/web",
+    "dev:lan": "node scripts/dev-lan.mjs",
+    "agent:dry": "npm run dry-run --workspace=@printdrop/print-agent",
+    "dev:agent": "npm run build --workspace=@printdrop/print-agent && npm run start --workspace=@printdrop/print-agent",
+    "dev:dry-run": "concurrently -n WEB,AGENT -c \"#1B3848,#B85834\" \"npm run dev --workspace=@printdrop/web\" \"npm run dry-run --workspace=@printdrop/print-agent\"",
+    "build": "npm run build --workspace=@printdrop/shared && npm run build --workspace=@printdrop/print-agent && npm run build --workspace=@printdrop/web",
+    "typecheck": "npm run typecheck --workspace=@printdrop/shared && npm run typecheck --workspace=@printdrop/print-agent && npm run typecheck --workspace=@printdrop/web",
+    "test": "npm run test --workspace=@printdrop/shared",
+    "chain-check": "node scripts/chain-check.mjs"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.2"
+  }
+}

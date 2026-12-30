@@ -1,0 +1,119 @@
+@import "tailwindcss";
+
+:root {
+  --color-petrol: #1b3848;
+  --color-petrol-soft: #254b60;
+  --color-terracotta: #b85834;
+  --color-terracotta-hover: #a94b27;
+  --color-camel: #c99b6d;
+  --color-camel-soft: #ead6c0;
+  --color-ivory: #f5efeb;
+  --color-surface: #faf6f2;
+  --color-surface-muted: #ede4dc;
+  --color-border: #ddd0c4;
+  --color-espresso: #2b2523;
+  --color-espresso-muted: #5c524e;
+
+  --color-success-bg: #e2ede6;
+  --color-success-fg: #1d5136;
+  --color-warning-bg: #f3e6d1;
+  --color-warning-fg: #6b4316;
+  --color-danger-bg: #f5dfd8;
+  --color-danger-fg: #7d2d18;
+
+  --shadow-warm-sm: 0 1px 2px rgba(43, 37, 35, 0.06), 0 1px 3px rgba(43, 37, 35, 0.05);
+  --shadow-warm-md: 0 6px 20px rgba(43, 37, 35, 0.08), 0 2px 6px rgba(43, 37, 35, 0.04);
+  --shadow-warm-lg: 0 14px 36px rgba(27, 56, 72, 0.12), 0 4px 10px rgba(43, 37, 35, 0.05);
+}
+
+@theme inline {
+  --color-petrol: var(--color-petrol);
+  --color-petrol-soft: var(--color-petrol-soft);
+  --color-terracotta: var(--color-terracotta);
+  --color-terracotta-hover: var(--color-terracotta-hover);
+  --color-camel: var(--color-camel);
+  --color-camel-soft: var(--color-camel-soft);
+  --color-ivory: var(--color-ivory);
+  --color-surface: var(--color-surface);
+  --color-surface-muted: var(--color-surface-muted);
+  --color-border-warm: var(--color-border);
+  --color-espresso: var(--color-espresso);
+  --color-espresso-muted: var(--color-espresso-muted);
+
+  --color-success-bg: var(--color-success-bg);
+  --color-success-fg: var(--color-success-fg);
+  --color-warning-bg: var(--color-warning-bg);
+  --color-warning-fg: var(--color-warning-fg);
+  --color-danger-bg: var(--color-danger-bg);
+  --color-danger-fg: var(--color-danger-fg);
+
+  --font-heading: var(--font-montserrat), "Montserrat", system-ui, sans-serif;
+  --font-sans: var(--font-inter), "Inter", system-ui, sans-serif;
+
+  --radius-card: 16px;
+  --radius-control: 12px;
+
+  --shadow-warm-sm: var(--shadow-warm-sm);
+  --shadow-warm-md: var(--shadow-warm-md);
+  --shadow-warm-lg: var(--shadow-warm-lg);
+}
+
+html,
+body {
+  background-color: var(--color-ivory);
+  color: var(--color-espresso);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-heading);
+}
+
+/* Crisp warm keyboard focus rings */
+:focus-visible {
+  outline: 2px solid var(--color-petrol);
+  outline-offset: 2px;
+}
+
+@keyframes gentle-pop {
+  0% {
+    transform: scale(0.85);
+    opacity: 0;
+  }
+  70% {
+    transform: scale(1.04);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-gentle-pop {
+  animation: gentle-pop 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes soft-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--color-surface-muted) 25%,
+    var(--color-camel-soft) 50%,
+    var(--color-surface-muted) 75%
+  );
+  background-size: 200% 100%;
+  animation: soft-shimmer 1.6s ease-in-out infinite;
+}
