@@ -22,11 +22,21 @@ import {
 import {
   createPrintJob,
   deleteStoredFile,
+  findJobByIdempotencyKey,
   findPublicShopBySlug,
   readStoredFileBytes,
 } from "@/lib/store";
+import { isSupabaseMissingInProd } from "@/lib/supabase/server";
 
 export async function POST(request: NextRequest) {
+  if (isSupabaseMissingInProd()) {
+    console.error("[jobs] Missing Supabase env vars in production");
+    return NextResponse.json(
+      { message: "The shop owner needs to finish setup before accepting prints." },
+      { status: 503 }
+    );
+  }
+
   const ip = getClientIp(request);
   const limit = Number(process.env.RATE_LIMIT_JOBS_PER_MIN || 15);
   const rl = checkRateLimit("create-job", ip, limit);
@@ -50,6 +60,30 @@ export async function POST(request: NextRequest) {
   const shop = await findPublicShopBySlug(data.shopSlug);
   if (!shop) {
     return jsonError(404, "customer.shopNotFoundTitle");
+  }
+
+  // Prevent duplicate jobs on double-tap or network retry
+  if (data.idempotencyKey) {
+    const existing = await findJobByIdempotencyKey(shop.id, data.idempotencyKey);
+    if (existing) {
+      return NextResponse.json(
+        {
+          id: existing.id,
+          jobCode: existing.jobCode,
+          status: existing.status,
+          totalPricePaise: existing.totalPricePaise,
+          paymentMethod: existing.paymentMethod,
+          paymentStatus: existing.paymentStatus,
+          razorpayOrderId: existing.razorpayOrderId,
+          razorpayKeyId:
+            existing.paymentMethod === "online" ? getPublicRazorpayKeyId() : null,
+          shopName: shop.name,
+          expiresAt: existing.expiresAt,
+          duplicate: true,
+        },
+        { status: 200 }
+      );
+    }
   }
 
   // Ensure the uploaded file path belongs strictly to this shop
@@ -188,6 +222,7 @@ export async function POST(request: NextRequest) {
       paymentMethod: wantOnline ? "online" : "counter",
       paymentStatus: "pending",
       razorpayOrderId,
+      idempotencyKey: data.idempotencyKey ?? null,
       customerName: data.customerName.trim() || null,
       customerNote: data.customerNote.trim() || null,
       jobTokenHash,
@@ -214,7 +249,21 @@ export async function POST(request: NextRequest) {
       },
       { status: 201 }
     );
-  } catch {
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    console.error("[jobs] Failed to create print job:", rawMsg);
+    const lower = rawMsg.toLowerCase();
+    if (
+      lower.includes("relation") ||
+      lower.includes("bucket") ||
+      lower.includes("supabase_not_configured") ||
+      lower.includes("column")
+    ) {
+      return NextResponse.json(
+        { message: "The shop owner needs to finish setup before accepting prints." },
+        { status: 503 }
+      );
+    }
     return jsonError(500, "errors.generic");
   }
 }

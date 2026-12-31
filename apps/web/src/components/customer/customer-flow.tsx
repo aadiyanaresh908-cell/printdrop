@@ -31,6 +31,7 @@ import {
 import { Button, Card, Input, Skeleton } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { inspectSelectedFile, type InspectedFile } from "@/lib/file-inspector";
+import { fetchWithRetry, uploadFileWithProgress } from "@/lib/net-fetch";
 
 interface CustomerFlowProps {
   shop: PublicShopConfig;
@@ -73,8 +74,19 @@ export function CustomerFlow({ shop }: CustomerFlowProps) {
   );
   const [showBreakdown, setShowBreakdown] = React.useState(false);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
+  const [uploadProgress, setUploadProgress] = React.useState<number | null>(null);
+  const [slowNotice, setSlowNotice] = React.useState(false);
   const [submitLabel, setSubmitLabel] = React.useState<string | null>(null);
   const [submitError, setSubmitError] = React.useState<string | null>(null);
+  const [manualPageCount, setManualPageCount] = React.useState("");
+  const idempotencyKeyRef = React.useRef<string>("");
+
+  const effectivePageCount = React.useMemo(() => {
+    if (!inspected) return 0;
+    if (inspected.pageCount > 0) return inspected.pageCount;
+    const parsed = Number.parseInt(manualPageCount, 10);
+    return Number.isInteger(parsed) && parsed > 0 && parsed <= 500 ? parsed : 0;
+  }, [inspected, manualPageCount]);
 
   React.useEffect(() => {
     return () => {
@@ -84,10 +96,15 @@ export function CustomerFlow({ shop }: CustomerFlowProps) {
     };
   }, [inspected]);
 
+  // Reset idempotency key only when the customer changes file or print settings
+  React.useEffect(() => {
+    idempotencyKeyRef.current = "";
+  }, [inspected, colorMode, duplex, pageRangeInput, copies, paymentMethod]);
+
   const parsedRange = React.useMemo(() => {
-    if (!inspected) return null;
-    return parsePageRange(pageRangeInput, inspected.pageCount);
-  }, [inspected, pageRangeInput]);
+    if (!inspected || effectivePageCount < 1) return null;
+    return parsePageRange(pageRangeInput, effectivePageCount);
+  }, [inspected, effectivePageCount, pageRangeInput]);
 
   const pageRangeError = React.useMemo(() => {
     if (!parsedRange || parsedRange.ok) return null;
@@ -133,6 +150,9 @@ export function CustomerFlow({ shop }: CustomerFlowProps) {
     });
     setPageRangeInput("all");
     setCopies(1);
+    setManualPageCount("");
+    setUploadProgress(null);
+    setSlowNotice(false);
     setDuplex(result.data.pageCount > 1 ? duplex : false);
   }
 
@@ -152,8 +172,17 @@ export function CustomerFlow({ shop }: CustomerFlowProps) {
   async function handleSend() {
     if (!inspected || !parsedRange?.ok || !priceBreakdown) return;
     setSubmitError(null);
+    setSlowNotice(false);
+    setUploadProgress(0);
     setIsSubmitting(true);
     setSubmitLabel(t("customer.sendingButton"));
+
+    if (!idempotencyKeyRef.current) {
+      idempotencyKeyRef.current =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+    }
 
     const effectivePaymentMethod: "online" | "counter" =
       shop.acceptOnlinePayment && priceBreakdown.totalPaise > 0
@@ -161,16 +190,26 @@ export function CustomerFlow({ shop }: CustomerFlowProps) {
         : "counter";
 
     try {
-      const uploadUrlRes = await fetch("/api/upload-url", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          shopSlug: shop.slug,
-          filename: inspected.displayName,
-          contentType: inspected.mimeType,
-          sizeBytes: inspected.sizeBytes,
-        }),
-      });
+      const uploadUrlRes = await fetchWithRetry(
+        "/api/upload-url",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            shopSlug: shop.slug,
+            filename: inspected.displayName,
+            contentType: inspected.mimeType,
+            sizeBytes: inspected.sizeBytes,
+          }),
+        },
+        {
+          timeoutMs: 15_000,
+          retries: 3,
+          onSlowRetry: () => setSlowNotice(true),
+        }
+      );
+      setSlowNotice(false);
+
       const uploadUrlData = (await uploadUrlRes.json()) as {
         filePath?: string;
         uploadUrl?: string;
@@ -179,41 +218,54 @@ export function CustomerFlow({ shop }: CustomerFlowProps) {
       if (!uploadUrlRes.ok || !uploadUrlData.uploadUrl || !uploadUrlData.filePath) {
         setSubmitError(uploadUrlData.message || t("errors.generic"));
         setIsSubmitting(false);
+        setUploadProgress(null);
         setSubmitLabel(null);
         return;
       }
 
-      const putRes = await fetch(uploadUrlData.uploadUrl, {
-        method: "PUT",
-        headers: { "Content-Type": inspected.mimeType },
-        body: inspected.file,
-      });
-      if (!putRes.ok) {
-        setSubmitError(t("errors.network"));
-        setIsSubmitting(false);
-        setSubmitLabel(null);
-        return;
-      }
+      setSubmitLabel(t("customer.uploadProgress"));
+      await uploadFileWithProgress(
+        uploadUrlData.uploadUrl,
+        inspected.file,
+        inspected.mimeType,
+        {
+          retries: 3,
+          onProgress: (pct) => setUploadProgress(pct),
+          onSlowRetry: () => setSlowNotice(true),
+        }
+      );
+      setSlowNotice(false);
+      setSubmitLabel(t("customer.sendingButton"));
 
-      const jobRes = await fetch("/api/jobs", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          shopSlug: shop.slug,
-          filePath: uploadUrlData.filePath,
-          originalFilename: inspected.displayName,
-          settings: {
-            colorMode,
-            duplex,
-            pageRange: parsedRange.normalized,
-            copies,
-          },
-          customerName: customerName.trim(),
-          customerNote: customerNote.trim(),
-          expectedTotalPaise: priceBreakdown.totalPaise,
-          paymentMethod: effectivePaymentMethod,
-        }),
-      });
+      const jobRes = await fetchWithRetry(
+        "/api/jobs",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            shopSlug: shop.slug,
+            filePath: uploadUrlData.filePath,
+            originalFilename: inspected.displayName,
+            settings: {
+              colorMode,
+              duplex,
+              pageRange: parsedRange.normalized,
+              copies,
+            },
+            customerName: customerName.trim(),
+            customerNote: customerNote.trim(),
+            expectedTotalPaise: priceBreakdown.totalPaise,
+            paymentMethod: effectivePaymentMethod,
+            idempotencyKey: idempotencyKeyRef.current,
+          }),
+        },
+        {
+          timeoutMs: 15_000,
+          retries: 3,
+          onSlowRetry: () => setSlowNotice(true),
+        }
+      );
+      setSlowNotice(false);
 
       const jobData = (await jobRes.json()) as {
         id?: string;
@@ -412,7 +464,28 @@ export function CustomerFlow({ shop }: CustomerFlowProps) {
           })}
         </nav>
 
-        {/* UPLOAD CARD */}
+        {/* STEP 1 — NAME & PHONE (Form-style, optional) */}
+        <Card elevated className="flex flex-col gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Input
+              label={`${t("customer.nameLabel")} (${t("common.optional")})`}
+              placeholder={t("customer.namePlaceholder")}
+              value={customerName}
+              onChange={(e) => setCustomerName(e.target.value)}
+              maxLength={80}
+              autoComplete="name"
+            />
+            <Input
+              label={`${t("customer.noteLabel")} (${t("common.optional")})`}
+              placeholder={t("customer.notePlaceholder")}
+              value={customerNote}
+              onChange={(e) => setCustomerNote(e.target.value)}
+              maxLength={120}
+            />
+          </div>
+        </Card>
+
+        {/* STEP 2 — UPLOAD CARD */}
         <Card elevated className="flex flex-col gap-3.5">
           <input
             ref={fileInputRef}
@@ -454,19 +527,41 @@ export function CustomerFlow({ shop }: CustomerFlowProps) {
                   {inspected.displayName}
                 </p>
                 <p className="mt-0.5 text-xs text-espresso-muted">
-                  {formatFileSize(inspected.sizeBytes)} ·{" "}
-                  <strong className="text-petrol">{formatPagesLabel(inspected.pageCount)}</strong>
+                  {formatFileSize(inspected.sizeBytes)}
+                  {effectivePageCount > 0 && (
+                    <>
+                      {" · "}
+                      <strong className="text-petrol">
+                        {formatPagesLabel(effectivePageCount)}
+                      </strong>
+                    </>
+                  )}
                 </p>
-                <p className="mt-1.5 flex items-center gap-1 text-xs font-medium text-success-fg">
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>
-                    {inspected.pageCount === 1
-                      ? t("customer.fileReadySingle")
-                      : t("customer.fileReady", {
+                {inspected.pageCount > 0 ? (
+                  <p className="mt-1.5 flex items-center gap-1 text-xs font-medium text-success-fg">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      {inspected.pageCount === 1
+                        ? t("customer.fileReadySingle")
+                        : t("customer.fileReady", {
                           pages: formatPagesLabel(inspected.pageCount),
                         })}
-                  </span>
-                </p>
+                    </span>
+                  </p>
+                ) : (
+                  <div className="mt-2">
+                    <Input
+                      label="Enter page count"
+                      type="number"
+                      min="1"
+                      max="500"
+                      placeholder="e.g. 5"
+                      value={manualPageCount}
+                      onChange={(e) => setManualPageCount(e.target.value)}
+                      helperText="We couldn't auto-read the pages on this phone — type the count to continue."
+                    />
+                  </div>
+                )}
               </div>
               <Button
                 variant="outline"
@@ -584,8 +679,8 @@ export function CustomerFlow({ shop }: CustomerFlowProps) {
                     hint:
                       shop.duplexDiscountPaisePerSheet > 0
                         ? t("customer.duplexHint", {
-                            discount: formatINR(shop.duplexDiscountPaisePerSheet),
-                          })
+                          discount: formatINR(shop.duplexDiscountPaisePerSheet),
+                        })
                         : null,
                   },
                 ].map((opt) => {
@@ -629,7 +724,7 @@ export function CustomerFlow({ shop }: CustomerFlowProps) {
                   onClick={() => setPageRangeInput("all")}
                   className="cursor-pointer rounded-full bg-surface-muted px-2.5 py-1 text-[11px] font-semibold text-petrol hover:bg-camel-soft"
                 >
-                  {t("customer.pageRangeAllChip", { total: inspected.pageCount })}
+                  {t("customer.pageRangeAllChip", { total: effectivePageCount })}
                 </button>
               </div>
               <Input
@@ -640,7 +735,7 @@ export function CustomerFlow({ shop }: CustomerFlowProps) {
                 errorText={pageRangeError ?? undefined}
                 helperText={
                   !pageRangeError
-                    ? t("customer.pageRangeHelp", { total: inspected.pageCount })
+                    ? t("customer.pageRangeHelp", { total: effectivePageCount })
                     : undefined
                 }
               />
@@ -719,32 +814,46 @@ export function CustomerFlow({ shop }: CustomerFlowProps) {
               </div>
             )}
 
-            {/* Optional name / note */}
-            <div className="grid gap-3 border-t border-border-warm pt-4">
-              <Input
-                label={`${t("customer.nameLabel")} (${t("common.optional")})`}
-                placeholder={t("customer.namePlaceholder")}
-                value={customerName}
-                onChange={(e) => setCustomerName(e.target.value)}
-                maxLength={80}
-                autoComplete="name"
-              />
-              <Input
-                label={`${t("customer.noteLabel")} (${t("common.optional")})`}
-                placeholder={t("customer.notePlaceholder")}
-                value={customerNote}
-                onChange={(e) => setCustomerNote(e.target.value)}
-                maxLength={120}
-              />
-            </div>
+            {slowNotice && (
+              <p
+                role="status"
+                className="rounded-[12px] bg-warning-bg px-3.5 py-2 text-xs font-semibold text-warning-fg"
+              >
+                Slow connection, still trying...
+              </p>
+            )}
+
+            {isSubmitting && uploadProgress !== null && (
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between text-xs font-medium text-petrol">
+                  <span>{submitLabel || t("customer.uploadProgress")}</span>
+                  <span>{uploadProgress}%</span>
+                </div>
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-surface-muted">
+                  <div
+                    className="h-full rounded-full bg-terracotta transition-all duration-200"
+                    style={{ width: `${uploadProgress}%` }}
+                  />
+                </div>
+              </div>
+            )}
 
             {submitError && (
               <div
                 role="alert"
-                className="flex items-start gap-2 rounded-[12px] border border-danger-fg/20 bg-danger-bg px-3.5 py-2.5 text-sm text-danger-fg"
+                className="flex flex-col gap-2 rounded-[12px] border border-danger-fg/20 bg-danger-bg px-3.5 py-3 text-sm text-danger-fg"
               >
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                <p>{submitError}</p>
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <p>{submitError}</p>
+                </div>
+                <Button
+                  variant="outline"
+                  className="min-h-10 self-start border-danger-fg/30 bg-surface text-xs text-danger-fg"
+                  onClick={() => void handleSend()}
+                >
+                  {t("common.retry")}
+                </Button>
               </div>
             )}
           </Card>
@@ -822,11 +931,11 @@ export function CustomerFlow({ shop }: CustomerFlowProps) {
                 {isSubmitting
                   ? submitLabel || t("customer.sendingButton")
                   : shop.acceptOnlinePayment &&
-                      paymentMethod === "online" &&
-                      priceBreakdown.totalPaise > 0
+                    paymentMethod === "online" &&
+                    priceBreakdown.totalPaise > 0
                     ? t("customer.payAndSendButton", {
-                        amount: formatINR(priceBreakdown.totalPaise),
-                      })
+                      amount: formatINR(priceBreakdown.totalPaise),
+                    })
                     : t("customer.sendButton")}
               </Button>
             </div>

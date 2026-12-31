@@ -17,6 +17,11 @@ export function jsonError(
 }
 
 export function getRequestOrigin(request: NextRequest): string {
+  const fwdHost = request.headers.get("x-forwarded-host") || request.headers.get("host");
+  const fwdProto = request.headers.get("x-forwarded-proto");
+  if (fwdHost && !fwdHost.includes("localhost") && !fwdHost.includes("127.0.0.1")) {
+    return `${fwdProto || "https"}://${fwdHost}`;
+  }
   if (process.env.NEXT_PUBLIC_APP_URL) {
     return process.env.NEXT_PUBLIC_APP_URL.replace(/\/+$/, "");
   }

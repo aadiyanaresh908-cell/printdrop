@@ -25,6 +25,10 @@ apps/print-agent/tmp/
 playwright-report/
 test-results/
 
+# Downloaded local tools (cloudflared)
+tools/
+apps/web/.printdrop-local/
+
 # OS
 .DS_Store
 Thumbs.db

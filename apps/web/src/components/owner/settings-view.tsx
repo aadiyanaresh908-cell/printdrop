@@ -9,12 +9,14 @@ import {
   CheckCircle2,
   Copy,
   Download,
+  ExternalLink,
   KeyRound,
   QrCode,
 } from "lucide-react";
 import {
-  isLocalhostUrl,
+  isPublicUrl,
   paiseToRupees,
+  QR_RENDER_OPTIONS,
   rupeesToPaise,
   t,
   type OwnerShopConfig,
@@ -25,9 +27,10 @@ import { OwnerShell } from "@/components/owner/owner-shell";
 interface SettingsPayload extends OwnerShopConfig {
   publicUrlInfo?: {
     baseUrl: string;
+    isPublic: boolean;
     isLocalhost: boolean;
     shopUrl: string;
-    source: "shop" | "env" | "browser" | "localhost";
+    source: "shop" | "env" | "browser" | "non_public";
   };
 }
 
@@ -35,13 +38,6 @@ function cleanBase(raw: string): string {
   return raw.trim().replace(/\/+$/, "");
 }
 
-/**
- * Exact client-side mirror of the 4-step QR URL priority order:
- * 1. Saved "Public address" on shop record
- * 2. NEXT_PUBLIC_APP_URL (if not localhost / 127.0.0.1)
- * 3. Current browser origin (if not localhost / 127.0.0.1)
- * 4. Otherwise localhost fallback
- */
 function resolveClientBaseUrl(
   savedPublicBaseUrl: string,
   envUrl: string | undefined,
@@ -52,8 +48,8 @@ function resolveClientBaseUrl(
   const origin = cleanBase(browserOrigin);
 
   if (saved) return saved;
-  if (env && !isLocalhostUrl(env)) return env;
-  if (origin && !isLocalhostUrl(origin)) return origin;
+  if (env && isPublicUrl(env)) return env;
+  if (origin && isPublicUrl(origin)) return origin;
   return origin || env || "http://localhost:3000";
 }
 
@@ -126,17 +122,15 @@ export function SettingsView() {
     );
   }, [shop?.publicBaseUrl, browserOrigin]);
 
-  const isLocalhost = isLocalhostUrl(effectiveBaseUrl);
+  const isPublic = isPublicUrl(effectiveBaseUrl);
   const customerUrl = shop ? `${effectiveBaseUrl}/s/${shop.slug}` : "";
 
-  // ALWAYS render the QR code — even on localhost!
   React.useEffect(() => {
     if (!customerUrl) return;
     let active = true;
     void QRCode.toDataURL(customerUrl, {
-      width: 420,
-      margin: 2,
-      color: { dark: "#1B3848", light: "#FAF6F2" },
+      ...QR_RENDER_OPTIONS,
+      width: 560,
     }).then((url) => {
       if (active) setQrDataUrl(url);
     });
@@ -189,10 +183,10 @@ export function SettingsView() {
     }
   }
 
-  async function handleSavePublicUrl(overrideUrl?: string) {
-    const candidate = cleanBase(overrideUrl !== undefined ? overrideUrl : publicBaseUrl);
+  async function handleSavePublicUrl() {
+    const candidate = cleanBase(publicBaseUrl);
     if (candidate && !/^https?:\/\/[^/\s]+/i.test(candidate)) {
-      setUrlError("Please enter a full address starting with http:// or https://");
+      setUrlError("Please enter a full address starting with https:// or http://");
       return;
     }
     setUrlError(null);
@@ -229,14 +223,6 @@ export function SettingsView() {
       setRotating(false);
     }
   }
-
-  // Suggestion shown by "Use this address" button
-  const suggestedAddress =
-    browserOrigin && !isLocalhostUrl(browserOrigin)
-      ? browserOrigin
-      : process.env.NEXT_PUBLIC_APP_URL && !isLocalhostUrl(process.env.NEXT_PUBLIC_APP_URL)
-        ? cleanBase(process.env.NEXT_PUBLIC_APP_URL)
-        : browserOrigin;
 
   return (
     <OwnerShell
@@ -439,7 +425,7 @@ export function SettingsView() {
               </Card>
             </div>
 
-            {/* Right column: ALWAYS-visible QR counter sign */}
+            {/* Right column: PrintDrop public-address QR counter sign */}
             <Card elevated className="flex h-fit flex-col gap-4">
               <div className="flex items-center gap-2">
                 <QrCode className="h-5 w-5 text-petrol" aria-hidden="true" />
@@ -448,11 +434,11 @@ export function SettingsView() {
                 </h2>
               </div>
 
-              {/* Editable Public Address input + Save + Use this address */}
-              <div className="flex flex-col gap-2 rounded-[14px] border border-border-warm bg-ivory p-3.5">
+              {/* Editable Public address input + Save */}
+              <div className="flex flex-col gap-2">
                 <Input
                   label={t("owner.settings.qrPublicUrlLabel")}
-                  placeholder={t("owner.settings.qrPublicUrlPlaceholder")}
+                  placeholder="https://xxxx.trycloudflare.com"
                   value={publicBaseUrl}
                   onChange={(e) => {
                     setPublicBaseUrl(e.target.value);
@@ -460,7 +446,7 @@ export function SettingsView() {
                   }}
                   errorText={urlError ?? undefined}
                 />
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-2">
                   <Button
                     isLoading={savingUrl}
                     onClick={() => void handleSavePublicUrl()}
@@ -468,35 +454,23 @@ export function SettingsView() {
                   >
                     {t("owner.settings.qrPublicUrlSave")}
                   </Button>
-                  {suggestedAddress && (
-                    <Button
-                      variant="outline"
-                      className="min-h-10 px-3 text-xs"
-                      onClick={() => {
-                        setPublicBaseUrl(suggestedAddress);
-                        void handleSavePublicUrl(suggestedAddress);
-                      }}
-                    >
-                      {t("owner.settings.qrUseThisAddress")}
-                    </Button>
+                  {urlSavedNotice && (
+                    <p className="flex items-center gap-1 text-xs font-medium text-success-fg">
+                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      {t("common.saved")}
+                    </p>
                   )}
                 </div>
-                {urlSavedNotice && (
-                  <p className="flex items-center gap-1 text-xs font-medium text-success-fg">
-                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    {t("common.saved")}
-                  </p>
-                )}
               </div>
 
-              {/* Status banner: Green when reachable on phones, small friendly warning on localhost */}
-              {isLocalhost ? (
+              {/* Public vs localhost/private IP status */}
+              {!isPublic ? (
                 <div
-                  role="status"
-                  className="flex items-start gap-2 rounded-[12px] border border-warning-fg/25 bg-warning-bg px-3.5 py-2.5 text-xs text-warning-fg"
+                  role="alert"
+                  className="flex items-start gap-2 rounded-[12px] border border-warning-fg/25 bg-warning-bg px-3.5 py-2.5 text-xs font-medium text-warning-fg"
                 >
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{t("owner.settings.qrLocalhostWarning")}</span>
+                  <span>Phones on other networks cannot open this. Run npm run share</span>
                 </div>
               ) : (
                 <div
@@ -508,64 +482,74 @@ export function SettingsView() {
                 </div>
               )}
 
-              {/* QR preview — ALWAYS rendered */}
-              <div className="w-full rounded-[14px] border-2 border-camel bg-ivory p-4 text-center">
+              {/* High-contrast plain white QR (280x280, margin 4, level M, no rounded/tinted box touching code) */}
+              <div className="flex flex-col items-center gap-3 text-center">
                 <p className="font-heading text-base font-bold text-petrol">
                   {name || shop?.name}
                 </p>
-                <p className="mt-0.5 text-xs text-espresso-muted">
+                <p className="text-xs text-espresso-muted">
                   {t("owner.settings.qrSubtitle")}
                 </p>
                 {qrDataUrl && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={qrDataUrl}
-                    alt={customerUrl}
-                    className="mx-auto my-3 h-48 w-48 rounded-[10px] border border-border-warm bg-surface p-1.5"
-                  />
+                  <div className="bg-white p-0">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={qrDataUrl}
+                      alt={customerUrl}
+                      width={280}
+                      height={280}
+                      className="block h-[280px] w-[280px]"
+                    />
+                  </div>
                 )}
                 <p className="text-[11px] font-medium text-petrol">
                   {t("brand.privacyBadge")}
                 </p>
               </div>
 
-              {/* Full link + Copy link */}
-              <div className="flex w-full flex-col gap-2">
-                <div className="flex w-full items-center gap-2 rounded-[12px] bg-ivory px-3 py-2 text-xs">
-                  <code className="flex-1 break-all text-left text-petrol">{customerUrl}</code>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await navigator.clipboard.writeText(customerUrl);
-                      setCopiedLink(true);
-                      window.setTimeout(() => setCopiedLink(false), 1800);
-                    }}
-                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[8px] px-2 py-1 font-semibold text-petrol hover:bg-surface-muted"
-                  >
-                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>
-                      {copiedLink ? t("owner.settings.copied") : t("owner.settings.qrCopyLink")}
-                    </span>
-                  </button>
+              {/* Full link + Copy link + Open link */}
+              {customerUrl && (
+                <div className="flex w-full flex-col gap-2">
+                  <div className="rounded-[12px] bg-ivory px-3 py-2 text-xs">
+                    <code className="break-all text-petrol">{customerUrl}</code>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      variant="outline"
+                      className="min-h-10 flex-1 text-xs"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(customerUrl);
+                        setCopiedLink(true);
+                        window.setTimeout(() => setCopiedLink(false), 1800);
+                      }}
+                    >
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>
+                        {copiedLink ? t("owner.settings.copied") : t("owner.settings.qrCopyLink")}
+                      </span>
+                    </Button>
+                    <a
+                      href={customerUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex-1"
+                    >
+                      <Button variant="outline" className="min-h-10 w-full text-xs">
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Open link</span>
+                      </Button>
+                    </a>
+                  </div>
                 </div>
-                <p className="text-xs text-espresso-muted">
-                  {t("owner.settings.qrOpenOnPhoneHint")}
-                </p>
-              </div>
+              )}
 
-              {/* Download counter sign — ALWAYS enabled! */}
+              {/* Download counter sign — never blocked */}
               <a href="/api/owner/sign" className="w-full">
                 <Button size="lg" variant="secondary" className="w-full">
                   <Download className="h-4 w-4" aria-hidden="true" />
                   <span>{t("owner.settings.qrDownloadBtn")}</span>
                 </Button>
               </a>
-              {isLocalhost && (
-                <p className="-mt-2 text-center text-[11px] text-warning-fg">
-                  {t("owner.settings.qrLocalDownloadNote")}
-                </p>
-              )}
-
               <Link
                 href="/dashboard/sign"
                 className="text-center text-xs font-semibold text-petrol underline-offset-4 hover:underline"

@@ -1,11 +1,18 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { OnboardingWizard } from "@/components/owner/onboarding-wizard";
+import { SupabaseSetupRequired } from "@/components/owner/supabase-setup-required";
 import { buildCustomerShopUrlInfo } from "@/lib/app-url";
 import { getAuthenticatedOwner } from "@/lib/owner-auth";
 import { getOwnerShopById } from "@/lib/store";
+import { isSupabaseMissingInProd } from "@/lib/supabase/server";
+
+export const dynamic = "force-dynamic";
 
 export default async function OnboardingPage() {
+  if (isSupabaseMissingInProd()) {
+    return <SupabaseSetupRequired />;
+  }
   const owner = await getAuthenticatedOwner();
   if (!owner) {
     redirect("/login");

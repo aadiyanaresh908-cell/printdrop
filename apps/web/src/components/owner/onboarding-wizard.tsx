@@ -11,12 +11,19 @@ import {
   Download,
   Printer,
 } from "lucide-react";
-import { paiseToRupees, rupeesToPaise, t, type OwnerShopConfig } from "@printdrop/shared";
+import {
+  paiseToRupees,
+  QR_RENDER_OPTIONS,
+  rupeesToPaise,
+  t,
+  type OwnerShopConfig,
+} from "@printdrop/shared";
 import { Button, Card, Input } from "@/components/ui";
 import { cn } from "@/lib/cn";
 
 interface UrlInfo {
   baseUrl: string;
+  isPublic: boolean;
   isLocalhost: boolean;
   shopUrl: string;
 }
@@ -56,15 +63,20 @@ export function OnboardingWizard({
   const [error, setError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
-    if (!urlInfo.shopUrl || urlInfo.isLocalhost) {
+    if (!urlInfo.isPublic || !urlInfo.shopUrl) {
       setQrDataUrl(null);
       return;
     }
+    let active = true;
     void QRCode.toDataURL(urlInfo.shopUrl, {
-      width: 420,
-      margin: 2,
-      color: { dark: "#1B3848", light: "#FAF6F2" },
-    }).then(setQrDataUrl);
+      ...QR_RENDER_OPTIONS,
+      width: 560,
+    }).then((url) => {
+      if (active) setQrDataUrl(url);
+    });
+    return () => {
+      active = false;
+    };
   }, [urlInfo]);
 
   async function finishOnboarding() {
@@ -265,33 +277,30 @@ export function OnboardingWizard({
                 helperText={t("owner.settings.printerNameHelp")}
               />
 
-              {urlInfo.isLocalhost ? (
+              {!urlInfo.isPublic ? (
                 <div
                   role="alert"
-                  className="flex flex-col gap-2 rounded-[14px] border border-warning-fg/25 bg-warning-bg p-4 text-sm text-warning-fg"
+                  className="flex items-start gap-2 rounded-[14px] border border-warning-fg/25 bg-warning-bg p-4 text-sm font-medium text-warning-fg"
                 >
-                  <p className="flex items-start gap-2 font-semibold">
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>{t("owner.settings.qrLocalhostWarning")}</span>
-                  </p>
-                  <p className="text-xs leading-relaxed">{t("owner.settings.qrFixLan")}</p>
-                  <p className="text-xs leading-relaxed">{t("owner.settings.qrFixVercel")}</p>
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Phones on other networks cannot open this. Run npm run share</span>
                 </div>
               ) : (
-                <div className="flex flex-col items-center gap-3 rounded-[14px] border-2 border-camel bg-ivory p-4 text-center">
+                <div className="flex flex-col items-center gap-3 text-center">
                   {qrDataUrl && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={qrDataUrl}
-                      alt={urlInfo.shopUrl}
-                      className="h-44 w-44 rounded-[10px] border border-border-warm bg-surface p-1.5"
-                    />
+                    <div className="bg-white p-0">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={qrDataUrl}
+                        alt={urlInfo.shopUrl}
+                        width={280}
+                        height={280}
+                        className="block h-[280px] w-[280px]"
+                      />
+                    </div>
                   )}
-                  <p className="text-xs font-medium text-espresso-muted">
-                    {t("owner.settings.qrOpenOnPhoneHint")}
-                  </p>
-                  <div className="flex w-full items-center gap-2 rounded-[10px] bg-surface px-3 py-2 text-xs">
-                    <code className="flex-1 truncate text-left text-petrol">{urlInfo.shopUrl}</code>
+                  <div className="flex w-full items-center gap-2 rounded-[10px] bg-ivory px-3 py-2 text-xs">
+                    <code className="flex-1 break-all text-left text-petrol">{urlInfo.shopUrl}</code>
                     <button
                       type="button"
                       onClick={async () => {
@@ -299,7 +308,7 @@ export function OnboardingWizard({
                         setCopied(true);
                         window.setTimeout(() => setCopied(false), 1800);
                       }}
-                      className="inline-flex cursor-pointer items-center gap-1 font-semibold text-petrol"
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-semibold text-petrol"
                     >
                       <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>{copied ? t("owner.settings.copied") : t("owner.settings.qrCopyLink")}</span>

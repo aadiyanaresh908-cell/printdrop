@@ -3,14 +3,21 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import QRCode from "qrcode";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
-import { t } from "@printdrop/shared";
+import { QR_RENDER_OPTIONS, t } from "@printdrop/shared";
 import { Button, Card } from "@/components/ui";
 import { PrintSignButton } from "@/components/owner/print-sign-button";
+import { SupabaseSetupRequired } from "@/components/owner/supabase-setup-required";
 import { buildCustomerShopUrlInfo } from "@/lib/app-url";
 import { getAuthenticatedOwner } from "@/lib/owner-auth";
 import { getOwnerShopById } from "@/lib/store";
+import { isSupabaseMissingInProd } from "@/lib/supabase/server";
+
+export const dynamic = "force-dynamic";
 
 export default async function PrintableSignPage() {
+  if (isSupabaseMissingInProd()) {
+    return <SupabaseSetupRequired />;
+  }
   const owner = await getAuthenticatedOwner();
   if (!owner) {
     redirect("/login");
@@ -28,20 +35,19 @@ export default async function PrintableSignPage() {
 
   const urlInfo = buildCustomerShopUrlInfo(shop.slug, shop.publicBaseUrl, reqOrigin);
   const qrDataUrl = await QRCode.toDataURL(urlInfo.shopUrl, {
+    ...QR_RENDER_OPTIONS,
     width: 560,
-    margin: 2,
-    color: { dark: "#1B3848", light: "#FAF6F2" },
   });
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-6 bg-ivory p-6">
-      {urlInfo.isLocalhost ? (
+      {!urlInfo.isPublic ? (
         <div
-          role="status"
+          role="alert"
           className="flex max-w-[420px] items-start gap-2 rounded-[14px] border border-warning-fg/25 bg-warning-bg p-4 text-sm text-warning-fg print:hidden"
         >
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{t("owner.settings.qrLocalhostWarning")}</span>
+          <span>Phones on other networks cannot open this. Run npm run share</span>
         </div>
       ) : (
         <div
@@ -74,9 +80,15 @@ export default async function PrintableSignPage() {
           <p className="font-heading text-xl font-bold text-petrol">
             {t("owner.settings.qrSubtitle")}
           </p>
-          <div className="rounded-[16px] border-2 border-camel bg-surface p-3 shadow-warm-sm">
+          <div className="bg-white p-0">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={qrDataUrl} alt={urlInfo.shopUrl} className="h-60 w-60" />
+            <img
+              src={qrDataUrl}
+              alt={urlInfo.shopUrl}
+              width={280}
+              height={280}
+              className="block h-[280px] w-[280px] print:h-[6cm] print:w-[6cm]"
+            />
           </div>
           <p className="text-sm font-semibold text-petrol">
             {t("brand.privacyBadge")}

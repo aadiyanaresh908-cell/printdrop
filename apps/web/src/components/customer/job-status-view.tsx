@@ -17,11 +17,13 @@ import {
 } from "@printdrop/shared";
 import { Badge, Button, Card, Skeleton, StatusChip } from "@/components/ui";
 import { cn } from "@/lib/cn";
+import { fetchWithRetry } from "@/lib/net-fetch";
 
 export function JobStatusView({ jobId, token }: { jobId: string; token: string }) {
   const [job, setJob] = React.useState<CustomerJobView | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(true);
+  const [slowNotice, setSlowNotice] = React.useState(false);
 
   React.useEffect(() => {
     if (!token) {
@@ -34,11 +36,19 @@ export function JobStatusView({ jobId, token }: { jobId: string; token: string }
 
     async function fetchStatus() {
       try {
-        const res = await fetch(
+        const res = await fetchWithRetry(
           `/api/jobs/${encodeURIComponent(jobId)}?token=${encodeURIComponent(token)}`,
-          { cache: "no-store" }
+          { cache: "no-store" },
+          {
+            timeoutMs: 15_000,
+            retries: 2,
+            onSlowRetry: () => {
+              if (active) setSlowNotice(true);
+            },
+          }
         );
         if (!active) return;
+        setSlowNotice(false);
         if (!res.ok) {
           setError(t("customer.statusPage.notFoundBody"));
           setLoading(false);
@@ -50,6 +60,7 @@ export function JobStatusView({ jobId, token }: { jobId: string; token: string }
         setLoading(false);
       } catch {
         if (!active) return;
+        setSlowNotice(true);
         setError((prev) => prev ?? t("errors.network"));
         setLoading(false);
       }
@@ -58,7 +69,7 @@ export function JobStatusView({ jobId, token }: { jobId: string; token: string }
     void fetchStatus();
     const timer = window.setInterval(() => {
       void fetchStatus();
-    }, 1500);
+    }, 3000);
 
     return () => {
       active = false;
@@ -240,7 +251,9 @@ export function JobStatusView({ jobId, token }: { jobId: string; token: string }
 
           {stage !== "ready" && stage !== "rejected" && (
             <p className="text-xs text-espresso-muted">
-              {t("customer.statusPage.liveNote")}
+              {slowNotice
+                ? "Slow connection, still trying..."
+                : t("customer.statusPage.liveNote")}
             </p>
           )}
         </Card>

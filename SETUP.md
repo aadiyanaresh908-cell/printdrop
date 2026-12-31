@@ -14,16 +14,28 @@ Open `/register` to create your own shop owner account, then complete the 3-step
 
 ---
 
-## 2. Making the QR Code Open on Phones
+## 2. Making the QR Code Open on ANY Phone (Mobile Data or Any Wi-Fi)
 
-The QR code is **always displayed** and encodes `<base address>/s/<shop slug>`. PrintDrop picks `<base address>` in this exact order:
+### One Command (Free Cloudflare Quick Tunnel — No Account Needed)
+
+```powershell
+npm.cmd run share
+```
+
+1. Automatically downloads `cloudflared.exe` into `./tools/` on first run (ignored by Git).
+2. Opens a public `https://xxxx.trycloudflare.com` tunnel pointing to `http://localhost:3000`.
+3. Writes `NEXT_PUBLIC_APP_URL=https://xxxx.trycloudflare.com` into `apps/web/.env.local` and starts PrintDrop.
+4. Prints both the **public address** to open Settings on and **`PRINTDROP_WEB_URL=...`** for the print agent.
+
+> **When the tunnel is closed:** A free Cloudflare quick tunnel works **only while this laptop and the `npm.cmd run share` command stay running**, and its `https://xxxx.trycloudflare.com` address changes **every time** you restart it. Reprint/re-download your counter sign after restarting. For a permanent fixed address later, switch to a named Cloudflare Tunnel with your own domain or dedicated cloud hosting.
+
+The QR code encodes `<public address>/s/<shop slug>` using this priority order:
 
 1. **"Public address"** saved by the owner in **Dashboard → Settings**
-2. `NEXT_PUBLIC_APP_URL`, if it is not `localhost` / `127.0.0.1`
-3. The address the owner is currently using in the browser (`window.location.origin`), if it is not `localhost` / `127.0.0.1`
-4. Otherwise `localhost`, with a friendly warning (Download counter sign stays enabled so you can preview it).
+2. `NEXT_PUBLIC_APP_URL`, if it is **public** (not `localhost`, `127.0.0.1`, `192.168.x.x`, `10.x`)
+3. Current browser origin, if it is **public**
 
-### Option (a) — Same Wi-Fi Testing (LAN Address)
+### Alternative: Same Wi-Fi Testing (LAN Address)
 
 1. Connect your laptop and your phone to the **same Wi-Fi network**.
 2. Start the server bound to all network interfaces:

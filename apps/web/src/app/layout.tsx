@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, Montserrat } from "next/font/google";
 import { t } from "@printdrop/shared";
+import { OfflineBanner } from "@/components/ui/offline-banner";
 import "./globals.css";
 
 const montserrat = Montserrat({
@@ -36,6 +37,7 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${montserrat.variable} ${inter.variable}`}>
       <body className="min-h-screen bg-ivory text-espresso font-sans antialiased">
+        <OfflineBanner />
         {children}
       </body>
     </html>

@@ -130,24 +130,48 @@ export function slugifyShopName(name: string): string {
     .slice(0, 48);
 }
 
-/** Returns true if a URL is empty or points only to this computer (unreachable from phones). */
+/** Returns true if a URL is empty, localhost, loopback, or a private LAN IP unreachable over mobile data. */
 export function isLocalhostUrl(url: string | null | undefined): boolean {
   if (!url) return true;
   const trimmed = url.trim().toLowerCase();
   if (!trimmed) return true;
   try {
     const parsed = new URL(trimmed);
-    return (
-      parsed.hostname === "localhost" ||
-      parsed.hostname === "127.0.0.1" ||
-      parsed.hostname === "0.0.0.0" ||
-      parsed.hostname === "::1" ||
-      parsed.hostname.endsWith(".local")
-    );
+    const host = parsed.hostname;
+    if (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "0.0.0.0" ||
+      host === "::1" ||
+      host.endsWith(".local") ||
+      host.startsWith("192.168.") ||
+      host.startsWith("10.")
+    ) {
+      return true;
+    }
+    const m = /^172\.(\d+)\./.exec(host);
+    if (m) {
+      const second = Number.parseInt(m[1]!, 10);
+      if (second >= 16 && second <= 31) return true;
+    }
+    return false;
   } catch {
     return true;
   }
 }
+
+export function isPublicUrl(url: string | null | undefined): boolean {
+  return !isLocalhostUrl(url);
+}
+
+export const QR_RENDER_OPTIONS = {
+  errorCorrectionLevel: "M" as const,
+  margin: 4,
+  color: {
+    dark: "#2B2523",
+    light: "#FFFFFF",
+  },
+};
 
 // --- Zod schemas shared across web API, browser forms, and print agent ---
 
@@ -187,6 +211,7 @@ export const createJobRequestSchema = z.object({
   /** Client-calculated total in integer paise. Server recomputes and rejects mismatches. */
   expectedTotalPaise: z.number().int().min(0),
   paymentMethod: z.enum(["counter", "online"]).optional().default("counter"),
+  idempotencyKey: z.string().trim().min(8).max(100).optional(),
 });
 
 export const ownerJobActionSchema = z.discriminatedUnion("action", [

@@ -28,7 +28,11 @@ import {
   sha256Hex,
   verifyPassword,
 } from "./crypto";
-import { getSupabaseAdmin, isSupabaseConfigured } from "./supabase/server";
+import {
+  getSupabaseAdmin,
+  isSupabaseConfigured,
+  isSupabaseMissingInProd,
+} from "./supabase/server";
 
 function getLocalBaseDir(): string {
   const cwd = process.cwd();
@@ -115,6 +119,7 @@ interface LocalJobRow {
   paymentStatus?: PaymentStatus;
   razorpayOrderId?: string | null;
   razorpayPaymentId?: string | null;
+  idempotencyKey?: string | null;
   customerName: string | null;
   customerNote: string | null;
   rejectReason: string | null;
@@ -432,6 +437,9 @@ export async function authenticateLocalOwner(
 export async function findPublicShopBySlug(
   slug: string
 ): Promise<PublicShopConfig | null> {
+  if (isSupabaseMissingInProd()) {
+    return null;
+  }
   const normalized = slug.trim().toLowerCase();
 
   if (!isSupabaseConfigured()) {
@@ -757,9 +765,64 @@ export interface CreateJobInput {
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
   razorpayOrderId: string | null;
+  idempotencyKey?: string | null;
   customerName: string | null;
   customerNote: string | null;
   jobTokenHash: string;
+}
+
+export async function findJobByIdempotencyKey(
+  shopId: string,
+  idempotencyKey: string
+): Promise<{
+  id: string;
+  jobCode: string;
+  status: JobStatus;
+  totalPricePaise: number;
+  paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
+  razorpayOrderId: string | null;
+  expiresAt: string;
+} | null> {
+  if (!idempotencyKey) return null;
+  if (!isSupabaseConfigured()) {
+    const db = readLocalDb();
+    const job = db.jobs.find(
+      (j) => j.shopId === shopId && j.idempotencyKey === idempotencyKey
+    );
+    if (!job) return null;
+    return {
+      id: job.id,
+      jobCode: job.jobCode,
+      status: job.status,
+      totalPricePaise: job.totalPricePaise,
+      paymentMethod: job.paymentMethod ?? "counter",
+      paymentStatus: job.paymentStatus ?? "pending",
+      razorpayOrderId: job.razorpayOrderId ?? null,
+      expiresAt: job.expiresAt,
+    };
+  }
+
+  const supabase = getSupabaseAdmin();
+  const { data } = await supabase
+    .from("print_jobs")
+    .select(
+      "id, job_code, status, total_price_paise, payment_method, payment_status, razorpay_order_id, expires_at"
+    )
+    .eq("shop_id", shopId)
+    .eq("idempotency_key", idempotencyKey)
+    .maybeSingle();
+  if (!data) return null;
+  return {
+    id: String(data.id),
+    jobCode: String(data.job_code),
+    status: data.status as JobStatus,
+    totalPricePaise: Number(data.total_price_paise),
+    paymentMethod: (data.payment_method as PaymentMethod) ?? "counter",
+    paymentStatus: (data.payment_status as PaymentStatus) ?? "pending",
+    razorpayOrderId: (data.razorpay_order_id as string | null) ?? null,
+    expiresAt: String(data.expires_at),
+  };
 }
 
 export async function createPrintJob(
@@ -802,6 +865,7 @@ export async function createPrintJob(
       paymentStatus: input.paymentStatus,
       razorpayOrderId: input.razorpayOrderId,
       razorpayPaymentId: null,
+      idempotencyKey: input.idempotencyKey ?? null,
       customerName: input.customerName,
       customerNote: input.customerNote,
       rejectReason: null,
@@ -856,6 +920,7 @@ export async function createPrintJob(
       payment_method: input.paymentMethod,
       payment_status: input.paymentStatus,
       razorpay_order_id: input.razorpayOrderId,
+      idempotency_key: input.idempotencyKey ?? null,
       customer_name: input.customerName,
       customer_note: input.customerNote,
       expires_at: expiresAt,

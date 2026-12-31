@@ -123,7 +123,7 @@ export async function inspectSelectedFile(file: File): Promise<FileInspectResult
     };
   }
 
-  // PDF: detect page count with pdf-lib
+  // PDF: detect page count with pdf-lib; fail gracefully so customer can enter it manually
   let pageCount: number;
   try {
     const pdfDoc = await PDFDocument.load(bytes, { ignoreEncryption: false });
@@ -136,9 +136,18 @@ export async function inspectSelectedFile(file: File): Promise<FileInspectResult
         errorKey: "errors.encryptedPdf",
       };
     }
+    // Graceful fallback: let the customer type the page count instead of blocking them
     return {
-      ok: false,
-      errorKey: "errors.corruptedFile",
+      ok: true,
+      data: {
+        file,
+        displayName,
+        mimeType: realMime,
+        sizeBytes: file.size,
+        pageCount: 0,
+        thumbnailUrl: null,
+        isObjectUrl: false,
+      },
     };
   }
 

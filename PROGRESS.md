@@ -42,6 +42,39 @@
 - Added **`"Accept online payment"`** / **`"Pay at counter"`** switches in Settings, **`"Pay ₹X and send"`** + Razorpay Checkout on `/s/[shopSlug]`, **`"Paid ₹X"`** chips + **`"Refund"`** button on `/dashboard`, paid-amount summary calculation, and `"Paid"` / `"Payment received. Thank you!"` on `/job/[id]`.
 - Updated `.env.example` and `SETUP.md` with Razorpay test-mode keys & webhook setup.
 
+## Completed — Public Mobile-Data QR (`npm run share` / Cloudflare Quick Tunnel)
+- Added `scripts/share.mjs` + root script **`npm run share`**: auto-downloads `cloudflared.exe` into `./tools/` (ignored by `.gitignore`), opens a free `https://xxxx.trycloudflare.com` quick tunnel to `http://localhost:3000`, writes `NEXT_PUBLIC_APP_URL` to `apps/web/.env.local`, starts PrintDrop (`next start` if built, else `next dev`) with the public URL in env, and prints both the public address and `PRINTDROP_WEB_URL`.
+- Tightened `isLocalhostUrl()` / added `isPublicUrl()` in `@printdrop/shared` to reject `localhost`, `127.0.0.1`, `0.0.0.0`, `::1`, `*.local`, `192.168.x.x`, `10.x`, and `172.16–31.x`.
+- Updated `settings-view.tsx`, `app-url.ts`, `dashboard/sign/page.tsx`, and `GET /api/owner/sign`:
+  - Non-public URL shows `"Phones on other networks cannot open this. Run npm run share or set your public address."` and disables `"Download counter sign"`.
+  - Public URL shows green `"This QR works on any phone, any internet."`, Copy link button, and a **"Test on my phone"** selectable URL box.
+- Added the `"tunnel is closed"` note in `SETUP.md` explaining quick tunnel URL rotation, laptop-on requirement, and permanent hosting options.
+- Ordered `/s/[shopSlug]` form-style: Name & phone (optional) → Upload file → Print settings → sticky Live price + Pay/Send bar.
+- Hardened `getRequestOrigin()` in `apps/web/src/lib/api-utils.ts` to prefer public `x-forwarded-host`/`host` headers so mobile-data uploads through Cloudflare Tunnel are always same-origin.
+
+## Reverted — Google Form QR Removed, PrintDrop Public-URL QR Restored
+- Removed `supabase/migrations/0007_shop_google_form_url.sql`, `NEXT_PUBLIC_GOOGLE_FORM_URL`, `googleFormUrl`, `GOOGLE_FORM_INVALID_MESSAGE`, and `getQrValue()`.
+- Restored `<public address>/s/<shop slug>` QR on `/dashboard/settings`, `/onboarding`, `/dashboard/sign`, and `GET /api/owner/sign` while keeping high-scannability `QR_RENDER_OPTIONS` (`errorCorrectionLevel: "M"`, `margin: 4`, Espresso `#2B2523` on plain `#FFFFFF`, `280×280px` screen, `7.76 cm` A5 PDF).
+- Priority: saved **"Public address"** on shop record → public `NEXT_PUBLIC_APP_URL` → public browser origin.
+- Non-public URLs (`localhost`, `127.0.0.1`, `192.168.x.x`, `10.x`, `172.16–31.x`) show `"Phones on other networks cannot open this. Run npm run share"` and disable `"Download counter sign"`. Public URLs show green `"This QR works on any phone, any internet."`, **Copy link**, and **Open link** buttons.
+- Verified `npm.cmd run share` (`scripts/share.mjs`) and updated `SETUP.md` note.
+
+## Completed — Vercel Live Production Readiness
+- Verified zero Google Form leftovers anywhere in the codebase.
+- Added `VERCEL_PROJECT_PRODUCTION_URL` fallback inside `apps/web/src/lib/app-url.ts` (priority: saved `publicBaseUrl` → `NEXT_PUBLIC_APP_URL` → `VERCEL_PROJECT_PRODUCTION_URL` → public request/browser origin → localhost fallback).
+- Kept **`"Download counter sign"`** always enabled (small warning shown only on localhost / private IP, never on a public site).
+- Enforced **Supabase-only in production** (`isSupabaseRequired()`, `isSupabaseMissingInProd()`, `shouldUseLocalStore()`): `/api/local-storage/**` returns `404` in production, owners see `<SupabaseSetupRequired />` listing the missing env var names, and customers on `/s/[shopSlug]` see the friendly `"Shop not found"` page with zero technical details.
+- Added `apps/web/vercel.json` (Root Directory = `apps/web`, builds `@printdrop/shared` before `@printdrop/web`) and full `DEPLOY.md` (Vercel env vars, Supabase migrations/bucket/Auth URLs, Razorpay webhook URL, `PRINTDROP_WEB_URL`, 6-step mobile-data test).
+
+## Completed — Netlify + Supabase Live Production Hardening
+- Added **`netlify.toml`** (monorepo build `npm run build --workspace=@printdrop/shared && npm run build -w apps/web`, publish `apps/web/.next`, `NODE_VERSION = 20`, `@netlify/plugin-nextjs`).
+- Added **`GET /api/health`** (env var names only, Supabase reachable, all 4 tables, private `print-jobs` bucket, Auth) and owner-friendly **`/setup-check`** page with green ticks / red crosses + exact fix instructions.
+- Added real server error logging and actionable error messages in `POST /api/owner/register`, `POST /api/owner/login` (email confirmation detection), and `POST /api/jobs` (`"The shop owner needs to finish setup"` for customers).
+- Added **`apps/web/src/lib/net-fetch.ts`** (`fetchWithRetry` 15s timeout + 3 retries + `"Slow connection, still trying..."`, `uploadFileWithProgress` XHR real progress bar + retries) and global **`<OfflineBanner />`**.
+- Added **`idempotencyKey`** (`supabase/migrations/0007_idempotency_key.sql`) to prevent duplicate jobs on double-tap/retry.
+- Added graceful manual PDF page-count fallback (never blocks customer if `pdf-lib` fails to read a PDF) and `overflow-x: hidden` for 320px phones.
+- Updated **`DEPLOY.md`** (Netlify + Supabase + turn off `"Confirm email"` + Razorpay webhook + `PRINTDROP_WEB_URL`) and added **`scripts/smoke.mjs`** (`npm run smoke -- <url>`).
+
 ## Notes
 - `git` is not installed on this machine, so git commits could not be executed.
 - `scripts/chain-check.mjs` was originally written against `demo-shop`; update or register a shop first before running it against a clean database.

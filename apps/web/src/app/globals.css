@@ -63,6 +63,7 @@ body {
   background-color: var(--color-ivory);
   color: var(--color-espresso);
   font-family: var(--font-sans);
+  overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
 }
 

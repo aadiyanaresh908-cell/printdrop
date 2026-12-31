@@ -4,7 +4,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { detectMimeFromBytes, MAX_FILE_SIZE_BYTES } from "@printdrop/shared";
 import { verifySignedUrlToken } from "@/lib/crypto";
 import { resolveLocalStorageFile } from "@/lib/store";
-import { isSupabaseConfigured } from "@/lib/supabase/server";
+import { shouldUseLocalStore } from "@/lib/supabase/server";
 
 function getSafePath(segments: string[]): string | null {
   const joined = segments.join("/");
@@ -18,8 +18,8 @@ export async function PUT(
   request: NextRequest,
   context: { params: Promise<{ path: string[] }> }
 ) {
-  if (isSupabaseConfigured()) {
-    return NextResponse.json({ message: "Not used in cloud mode" }, { status: 404 });
+  if (!shouldUseLocalStore()) {
+    return NextResponse.json({ message: "Not available in production" }, { status: 404 });
   }
 
   const { path: segments } = await context.params;
@@ -54,8 +54,8 @@ export async function GET(
   request: NextRequest,
   context: { params: Promise<{ path: string[] }> }
 ) {
-  if (isSupabaseConfigured()) {
-    return NextResponse.json({ message: "Not used in cloud mode" }, { status: 404 });
+  if (!shouldUseLocalStore()) {
+    return NextResponse.json({ message: "Not available in production" }, { status: 404 });
   }
 
   const { path: segments } = await context.params;
